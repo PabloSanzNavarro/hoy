@@ -43,7 +43,7 @@ async function carga() {
     json(`datos/revisiones/${semanaISO(L.suma(l, -7))}.json`), json(`datos/comidas/${T.fecha.slice(0, 7)}.json`, []), Promise.all(largo.map(m => json(`datos/libros/${m}.json`, []))),
     json(`datos/cierres/${T.fecha}.json`), json(`datos/cierres/${L.suma(T.fecha, -1)}.json`)]);
   if (!plan) throw new Error("Falta config/plan.json en el repositorio");
-  D = { plan, oraciones: oraciones.oraciones.filter(o => o.estado === "lista" && o.texto.length), registro: registro ?? "fecha,habito,valor,nota,hora\n", evangelio: informe?.evangelio, consultada, cuerpo, libros, estado, agenda: agenda.flat(), actividad: actividad.flat(), revision, comidas, ratos: ratos.flat(), cierre, ayer };
+  D = { plan, oraciones: oraciones.oraciones.filter(o => o.estado === "lista" && o.texto.length), registro: registro ?? "fecha,habito,valor,nota,hora\n", informe, angelus: oraciones.angelus ?? [], evangelio: informe?.evangelio, consultada, cuerpo, libros, estado, agenda: agenda.flat(), actividad: actividad.flat(), revision, comidas, ratos: ratos.flat(), cierre, ayer };
   if (plan.diario) { diario = LOCAL ? deCopia(LOCAL + "/diario") : cliente({ repo: plan.diario, token: claves.token }); await traeCierres(); }
 }
 /** Lo que Muse cerró hoy y ayer. Se copia al tracker, de donde lo leen Instinct y los informes. */
@@ -109,6 +109,19 @@ const oracion = () => D.oraciones.length ? D.oraciones[L.entre("2027-01-04", T.f
 /* ---------- Pantallas ---------- */
 const h1 = t => `<h1 class="t34" tabindex="-1">${t}</h1>`, rot = t => `<h2 class="t13 dos rotulo">${t}</h2>`, volver = (a, t) => `<a class="enlace t17" href="#${a}">‹ ${t}</a>`;
 const casilla = (id, t, si, sub = "") => `<button class="fila t17" data-hab="${id}" aria-pressed="${si}"><span>${t}${sub ? `<span class="t13 dos">${sub}</span>` : ""}</span><span class="marca"></span></button>`;
+/* ---------- Avisos del móvil ---------- */
+const AVISOS_PUB = "BJpk8Qz3I7HpOXDB3RLxCytEiaoZRX7G5J8GuTv0tO3jlOEJVAv2tAwJ64TLKBcplkqgAb74EkInYEeE4PHppfk";   // pública: solo sirve para comprobar quién envía
+const puedeAvisar = () => !LOCAL && "PushManager" in window && "Notification" in window && "serviceWorker" in navigator;
+/** Guarda en el tracker a qué móvil hay que avisar. Se repasa al abrir, porque el móvil puede cambiar esa dirección. */
+async function apuntaMovil() {
+  const r = await navigator.serviceWorker.ready, s = await r.pushManager.getSubscription() ?? await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(AVISOS_PUB.replace(/-/g, "+").replace(/_/g, "/")), x => x.charCodeAt(0)) });
+  const t = JSON.stringify({ angelus: true, movil: s.toJSON() }, null, 2) + "\n"; if (deDisco("hoy.movil") === t) return;
+  await gh.editar("datos/avisos.json", () => t, "Avisos: móvil"); aDisco("hoy.movil", t);
+}
+async function activaAvisos() {
+  if (await Notification.requestPermission() !== "granted") return avisa("Sin permiso no puedo avisarte. Se cambia en Ajustes, Notificaciones, Hoy.");
+  try { await apuntaMovil(); avisa("Te avisaré a las 12:00."); } catch { avisa("No se ha podido activar. Comprueba la conexión y repítelo."); } pinta(true);
+}
 let justo = deDisco("hoy.justo") === T.fecha;
 
 const P = {
@@ -118,6 +131,19 @@ const P = {
     if (!e) return { sola: true, html: `<div class="junto">${h1("El Evangelio de hoy aún no ha llegado.")}<a class="enlace t17" href="https://www.vaticannews.va/es/evangelio-de-hoy.html" target="_blank" rel="noopener">Leerlo en Vatican News</a></div>`, pie: seguir };
     const f = e.fuentes?.[0];
     return { html: `<div class="junto">${h1(esc(e.cita))}<p class="t13 dos">${esc(e.liturgia)}</p></div><div class="pila t20">${e.texto.map(x => `<p>${esc(x)}</p>`).join("")}</div>${f && /^https:\/\//.test(f.url) ? `<a class="enlace t13" href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.nombre)}</a>` : ""}`, pie: seguir }; },
+
+  angelus() { return { html: `${volver("hoy", "Hoy")}${h1("Ángelus.")}<div class="pila t20">${D.angelus.map(x => `<p style="white-space:pre-line">${esc(x)}</p>`).join("")}</div>` }; },
+  informe(n) { const i = D.informe, volverI = volver("informe", "Informe"), pct = x => typeof x === "number" ? `${x > 0 ? "+" : ""}${num(x)} %` : "—";
+    if (!i) return { html: `${volver("hoy", "Hoy")}<div class="junto">${h1("Informe.")}<p class="t20 dos">El de hoy aún no ha llegado.</p></div>` };
+    const enlaces = f => (f ?? []).filter(x => /^https:\/\//.test(x.url)).map(x => `<a class="enlace t13" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.nombre)}</a>`).join(""), s = i.secciones?.[n];
+    if (s) return { html: `${volverI}${h1(esc(s.titulo) + ".")}<section>${(s.noticias ?? []).map(x => `<details class="noticia"><summary class="t17">${esc(x.titular)}<span class="t13 dos">${esc(x.entradilla)}</span></summary><div class="junto t20">${[].concat(x.texto ?? []).map(p => `<p>${esc(p)}</p>`).join("")}${x.lectura ? `<p class="dos">${esc(x.lectura)}</p>` : ""}${enlaces(x.fuentes)}</div></details>`).join("")}</section>` };
+    if (n === "mercados") return { html: `${volverI}${h1("Mercados.")}${i.prediccion ? `<section class="junto">${rot("Predicción")}${[].concat(i.prediccion.resumen ?? []).map(x => `<p class="t17">${esc(x)}</p>`).join("")}</section>` : ""}${(i.bolsa ?? []).map(b => `<details class="noticia"><summary class="t17">${esc(b.titulo)}<span class="t13 dos">${esc(b.subtitulo)}</span></summary>${(b.empresas ?? []).map(e => `<div class="fila t17"><span>${esc(e.nombre)}<span class="t13 dos">${esc(e.cap)}. Año, ${pct(e.ytd)}</span></span><span class="dos">${pct(e.dia)}</span></div>`).join("")}</details>`).join("")}${i.evolucion?.length ? `<section>${rot("Evolución en un año")}${i.evolucion.map(e => `<div class="fila t17"><span>${esc(e.nombre)}<span class="t13 dos">${esc(e.ultimo)}</span></span><span class="dos">${pct(e.anual)}</span></div>`).join("")}</section>` : ""}` };
+    const t = i.tiempo, h = t?.dias?.[0], a = i.agenda, evs = l => l.map(e => `<div class="fila t17"><span class="dos">${esc(e.inicio || "Día")}</span><span>${esc(e.titulo)}${e.lugar ? `<span class="t13 dos">${esc(e.lugar)}</span>` : ""}</span></div>`).join(""), b = i.sonrisa?.buena_noticia;
+    return { html: `${volver("hoy", "Hoy")}<div class="junto">${h1("Informe.")}${t ? `<p class="t17 dos">${esc(t.ciudad)}. ${h ? `${num(h.min, 0)} a ${num(h.max, 0)} °C. ` : ""}${esc(t.resumen)}</p>` : ""}</div>
+      ${i.esencial?.length ? `<section class="pila">${rot("Lo esencial")}${i.esencial.map(x => `<div class="junto"><p class="t20">${esc(x.titular)}</p><p class="t17 dos">${esc(x.texto)}</p></div>`).join("")}</section>` : ""}
+      ${a?.hoy?.length ? `<section class="fechas">${rot("Hoy")}${evs(a.hoy)}</section>` : ""}${(a?.proximos ?? []).map(d => `<section class="fechas">${rot(esc(d.dia))}${evs(d.eventos ?? [])}</section>`).join("")}
+      <section>${rot("Noticias")}${(i.secciones ?? []).map((x, k) => `<a class="fila t17" href="#informe/${k}"><span>${esc(x.titulo)}</span><span class="dos">${x.noticias?.length ?? 0}</span></a>`).join("")}${i.bolsa || i.prediccion ? `<a class="fila t17" href="#informe/mercados"><span>Mercados</span><span class="dos">Ver</span></a>` : ""}</section>
+      ${b ? `<section class="junto">${rot("Una buena noticia")}<p class="t20">${esc(b.titular)}</p><p class="t17">${esc(b.texto)}</p>${enlaces(b.fuentes)}</section>` : ""}${i.sonrisa?.chiste ? `<section class="junto">${rot("Para sonreír")}${[].concat(i.sonrisa.chiste).map(x => `<p class="t20">${esc(x)}</p>`).join("")}</section>` : ""}` }; },
 
   cama() { return { sola: true, html: h1("Haz la cama."), pie: ["Hecho", () => { if (!hecho("cama")) habito("cama", true); sigueManana(); }], otra: ["Hoy no", () => { salta("cama"); sigueManana(); }] }; },
   peso() { const k = pesoHoy(); return { sola: true, html: `<form class="pila" id="fpeso"><div class="junto">${h1("Pésate.")}<p class="t20 dos">Un número suelto no dice nada. Cuenta la media.</p></div><label class="kilos t20"><input class="grande" name="kg" inputmode="decimal" autocomplete="off" value="${k ? num(k) : ""}" aria-label="Peso en kilos"><span class="dos">kg</span></label></form>`,
@@ -136,7 +162,8 @@ const P = {
     const cuida = (D.ayer?.texto ?? "").match(/^mañana:\s*(.+)$/im)?.[1];
     return { html: `<div class="pila"><p class="t13 dos">${L.enPalabras(T.fecha)[0].toUpperCase() + L.enPalabras(T.fecha).slice(1)}</p><div class="junto conpablo">${arriba}${linea ? "<i></i>" : ""}</div><div class="linea${linea ? " hecha" : ""}"></div>${boton}${paseo() && w?.estado !== "hecha" ? `<button class="enlace t17" data-f="sinpaseo">Deshacer</button>` : ""}</div>
       ${cuida ? `<section class="junto">${rot("Anoche dijiste que hoy querías cuidar")}<p class="t20">${esc(cuida)}</p></section>` : ""}
-      <section>${rot("Mañana")}<a class="fila t17" href="#oracion"><span>Oración y Evangelio</span><span class="dos">${hecho("evangelio") ? "Leído" : "Leer"}</span></a>${casilla("cama", "Hacer la cama", hecho("cama"))}<a class="fila t17" href="#peso"><span>Pesarme</span><span class="dos">${pesoHoy() ? num(pesoHoy()) + " kg" : hecho("peso") ? "Hecho" : saltado("peso") ? "Sin báscula" : "Apuntar"}</span></a></section>
+      <section>${rot("Mañana")}<a class="fila t17" href="#oracion"><span>Oración y Evangelio</span><span class="dos">${hecho("evangelio") ? "Leído" : "Leer"}</span></a><a class="fila t17" href="#informe"><span>Informe del día</span><span class="dos">${D.informe ? "Leer" : "Aún no"}</span></a>${casilla("cama", "Hacer la cama", hecho("cama"))}<a class="fila t17" href="#peso"><span>Pesarme</span><span class="dos">${pesoHoy() ? num(pesoHoy()) + " kg" : hecho("peso") ? "Hecho" : saltado("peso") ? "Sin báscula" : "Apuntar"}</span></a></section>
+      ${D.angelus.length ? `<section>${rot("Mediodía")}<a class="fila t17" href="#angelus"><span>Ángelus</span><span class="dos">12:00</span></a>${puedeAvisar() && Notification.permission !== "granted" ? `<button class="fila t17" data-f="avisos"><span>Avisarme a las 12:00</span><span class="dos">Activar</span></button>` : ""}</section>` : ""}
       ${pl ? `<section>${rot("Para comer")}<a class="fila t17" href="#comer/${pl.id}"><span>${esc(pl.nombre)}</span><span class="dos">${pl.tiempo}</span></a></section>` : ""}
       <section>${rot("Noche")}${man?.vispera ? `<p class="fila t17"><span>${esc(man.vispera)}</span></p>` : ""}${leer()}<a class="fila t17" href="#cierre"><span>Repasar el día con Muse</span><span class="dos">${D.cierre ? "Hecho" : "Empezar"}</span></a></section>` }; },
 
@@ -263,6 +290,7 @@ function pinta(sigue) {
 let reloj = 0; function avisa(t) { $("aviso").textContent = t; $("aviso").hidden = false; clearTimeout(reloj); reloj = setTimeout(() => $("aviso").hidden = true, 5000); }
 
 const F = {
+  avisos() { activaAvisos(); },
   justo() { justo = true; aDisco("hoy.justo", T.fecha); }, entero() { justo = false; aDisco("hoy.justo", null); },
   paseo() { apunta({ fecha: T.fecha, hora: "", tipo: "caminar", duracion_min: 10, intensidad: "suave", nota: "Paseo corto" }); }, sinpaseo() { quitaActividad("Paseo corto"); },
   hombro() { const quita = conBrazo(), f = T.fecha; estado(e => { if (quita) e.hombro = { desde: f }; else delete e.hombro; }); avisa(quita ? "Quitados." : "Vuelven a tus sesiones."); },
@@ -288,7 +316,7 @@ function serieDe(f) { const kg = f.querySelector("[data-v=kg]"), r = numero(f.qu
   if (!(Number.isInteger(r) && r > 0 && r < 200) || !(k >= 0 && k < 500)) { avisa(kg && Number.isNaN(k) ? "Escribe los kilos de la serie." : "Escribe la serie con números."); return null; } return { ...(kg ? { kg: k } : {}), reps: r }; }
 $("sitio").addEventListener("change", ev => { const f = ev.target.closest(".serie"); if (!f) return; const s = location.hash.split("/")[1], { e, i } = f.dataset; if (borrador(s)[e]?.[i]) { const v = serieDe(f); if (v) marcaSerie(s, e, +i, v); } });
 $("sitio").addEventListener("submit", async ev => { ev.preventDefault(); if (ev.target.id !== "conecta") return $("pie")?.click(); const f = new FormData(ev.target), a = { repo: f.get("repo").trim(), token: f.get("token").trim() }; if (await conecta(a)) aDisco(CLAVE, a); });
-async function conecta(a) { claves = a; gh = LOCAL ? deCopia(LOCAL) : cliente(a); try { await carga(); if (location.hash === "#ajustes") history.replaceState(null, "", location.pathname + location.search); pinta(); return true; } catch (e) { mensajeAjustes = e.message; pinta(); return false; } }
+async function conecta(a) { claves = a; gh = LOCAL ? deCopia(LOCAL) : cliente(a); try { await carga(); if (location.hash === "#ajustes") history.replaceState(null, "", location.pathname + location.search); pinta(); if (puedeAvisar() && Notification.permission === "granted") apuntaMovil().catch(() => {}); return true; } catch (e) { mensajeAjustes = e.message; pinta(); return false; } }
 addEventListener("hashchange", () => pinta());
 addEventListener("pagehide", vuelca);
 let vista = Date.now();

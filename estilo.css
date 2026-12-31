@@ -93,3 +93,4 @@ textarea{width:100%;height:auto;padding:var(--e3);border:1px solid var(--neutro-
 .foto{width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:14px} .centro{justify-self:center;justify-content:center;width:100%}
 .sola:has(~.pie #otra){padding-bottom:calc(var(--sb) + 168px)}
 .fechas .fila{grid-template-columns:64px 1fr} .estrellas{display:grid;grid-template-columns:repeat(5,1fr)} .estrellas span{padding:0}
+.noticia{border-bottom:1px solid var(--neutro)} .noticia:last-child{border-bottom:0} .noticia summary{min-height:56px;padding:var(--e2) 0;cursor:pointer;list-style:none} .noticia summary::-webkit-details-marker{display:none} .noticia summary .dos{display:block} .noticia[open]{padding-bottom:var(--e3)} .noticia[open] summary{font-weight:600} .noticia[open] summary .dos{font-weight:400}
