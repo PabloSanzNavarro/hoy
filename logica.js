@@ -140,7 +140,7 @@ const deCsv = t => { const [c, ...l] = (t ?? "").trim().split("\n").map(x => x.s
 export function salud({ pasos, diaria, sueno, cuerpo = [], dias = [] }) {
   const r = Object.fromEntries(SALUD.map(([k]) => [k, {}]));
   const pon = (f, x) => { if (/^\d{4}-\d\d-\d\d$/.test(f ?? "")) for (const [k] of SALUD) { const v = x[k]; if (v == null || v === "") continue; const n = +v; if (n >= RANGO[k][0] && n <= RANGO[k][1]) r[k][f] = n; } };
-  for (const t of [pasos, diaria, sueno]) for (const x of deCsv(t)) pon(x.fecha, x);
+  for (const t of [pasos, diaria, sueno]) for (const x of deCsv(t)) if (!x.hora) pon(x.fecha, x);   // con hora, el día se copió a medias
   const apuntado = {}; for (const m of [...cuerpo].sort((a, b) => a.fecha + a.hora < b.fecha + b.hora ? -1 : 1)) if (m.medidas?.peso_kg) apuntado[m.fecha] ??= m.medidas.peso_kg;
   for (const d of [...dias].filter(Boolean).sort((a, b) => a.fecha < b.fecha ? -1 : 1)) for (const x of Array.isArray(d.salud) ? d.salud : []) pon(x?.fecha, x);
   for (const f in apuntado) pon(f, { peso_kg: apuntado[f] });                    // lo que apuntó Pablo manda
