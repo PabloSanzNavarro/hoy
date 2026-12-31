@@ -130,3 +130,28 @@ export function enlaceCalendario(plan, s, f, h) {
   const x = plan.sesiones[s], t = m => f.replaceAll("-", "") + "T" + hora(m).replace(":", "") + "00", a = min(h);
   return "https://calendar.google.com/calendar/render?" + new URLSearchParams({ action: "TEMPLATE", text: x.nombre, dates: `${t(a)}/${t(a + x.bloque)}`, ctz: "Europe/Madrid", ...("ABP".includes(s) ? { location: plan.lugar } : {}) });
 }
+
+/* ---------- Salud ---------- */
+/** Qué se enseña de Salud: [clave, nombre, unidad, si el día en curso está a medias]. */
+export const SALUD = [["pasos", "Pasos", "", true], ["minutos_ejercicio", "Ejercicio", "min", true], ["sueno_min", "Sueño", "h", false], ["peso_kg", "Peso", "kg", false], ["fc_reposo", "Pulso en reposo", "ppm", false], ["vfc_ms", "Variabilidad del pulso", "ms", false]];
+const RANGO = { pasos: [1, 100000], minutos_ejercicio: [0, 1440], sueno_min: [30, 1200], peso_kg: [40, 200], fc_reposo: [25, 150], vfc_ms: [1, 400] };
+const deCsv = t => { const [c, ...l] = (t ?? "").trim().split("\n").map(x => x.split(",")); return l.map(x => Object.fromEntries(c.map((k, i) => [k, x[i] ?? ""]))); };
+/** Junta lo importado (CSV y báscula) con lo que Muse dejó en el diario, que es más reciente. { clave: [{ fecha, v }] } por fecha. */
+export function salud({ pasos, diaria, sueno, cuerpo = [], dias = [] }) {
+  const r = Object.fromEntries(SALUD.map(([k]) => [k, {}]));
+  const pon = (f, x) => { if (/^\d{4}-\d\d-\d\d$/.test(f ?? "")) for (const [k] of SALUD) { const v = x[k]; if (v == null || v === "") continue; const n = +v; if (n >= RANGO[k][0] && n <= RANGO[k][1]) r[k][f] = n; } };
+  for (const t of [pasos, diaria, sueno]) for (const x of deCsv(t)) pon(x.fecha, x);
+  const apuntado = {}; for (const m of [...cuerpo].sort((a, b) => a.fecha + a.hora < b.fecha + b.hora ? -1 : 1)) if (m.medidas?.peso_kg) apuntado[m.fecha] ??= m.medidas.peso_kg;
+  for (const d of [...dias].filter(Boolean).sort((a, b) => a.fecha < b.fecha ? -1 : 1)) for (const x of Array.isArray(d.salud) ? d.salud : []) pon(x?.fecha, x);
+  for (const f in apuntado) pon(f, { peso_kg: apuntado[f] });                    // lo que apuntó Pablo manda
+  return Object.fromEntries(Object.entries(r).map(([k, o]) => [k, Object.keys(o).sort().map(fecha => ({ fecha, v: o[fecha] }))]));
+}
+/** Media de 7 días hasta una fecha, con tres datos o más; null si no llegan. */
+export function media7(l, f) { const v = l.filter(x => { const n = entre(x.fecha, f); return n >= 0 && n < 7; }); return v.length < 3 ? null : v.reduce((a, x) => a + x.v, 0) / v.length; }
+/** El cierre que escribe Muse en el diario, como lo guarda la app: un texto y sus partes. null si está vacío. */
+export function cierreDe(d) {
+  const c = d?.cierre; if (!c || typeof c !== "object") return null;
+  const t = k => typeof c[k] === "string" ? c[k].trim() : "", l = [["Bien", "bien"], ["Costó", "costo"], ["Movimiento", "movimiento"], ["Comida", "comida"], ["Lectura", "lectura"], ["Mañana", "manana"]].filter(([, k]) => t(k)).map(([n, k]) => `${n}: ${t(k)}`);
+  const texto = [l.join("\n"), t("resumen")].filter(Boolean).join("\n\n"); if (!texto) return null;
+  return { fecha: d.fecha, fuente: "muse", texto, ...c };
+}

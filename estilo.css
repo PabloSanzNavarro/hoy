@@ -73,7 +73,7 @@ input[type=text],input[type=password]{width:100%;min-height:48px;font:inherit;co
 label{display:grid;gap:var(--e1)}
 
 /* Cinco sitios, siempre a la vista */
-.barra{position:fixed;z-index:2;left:0;right:0;bottom:0;max-width:560px;margin:0 auto;display:grid;grid-template-columns:repeat(5,1fr);padding:0 var(--e2) var(--sb);background:light-dark(#FFFFFF,#0E1218);border-top:1px solid var(--neutro)}
+.barra{position:fixed;z-index:2;left:0;right:0;bottom:0;max-width:560px;margin:0 auto;display:grid;grid-template-columns:repeat(6,auto);justify-content:space-between;padding:0 var(--e2) var(--sb);background:light-dark(#FFFFFF,#0E1218);border-top:1px solid var(--neutro)}
 .barra a{min-height:56px;display:grid;place-items:center;color:var(--tinta-2);font-size:.8235rem}
 .barra a[aria-current]{color:var(--tinta);font-weight:600}
 .aviso{position:fixed;z-index:4;left:var(--e4);right:var(--e4);bottom:calc(var(--sb) + 72px);max-width:512px;margin:0 auto;padding:var(--e3);border-radius:14px;background:var(--tinta);color:light-dark(#FFFFFF,#0E1218)}

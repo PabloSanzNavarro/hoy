@@ -19,13 +19,19 @@ const deCopia = base => {
   return { leer, leerGrande: async r => (await leer(r)).texto, listar: async () => [],
     editar: async (ruta, cambio) => { const t = await leer(ruta).then(x => x.texto, () => ""), n = cambio(t); localStorage.setItem("prueba." + ruta, n); return n; } };
 };
-let gh = null, D = null, sinRed = false, T = ahora();
+let gh = null, diario = null, claves = null, D = null, sinRed = false, T = ahora();
 /** Un fichero que no existe es null. Si falla la red, la última copia. */
 async function trae(ruta) {
   try { const t = await gh.leerGrande(ruta); aDisco(COPIA + ruta, t); return t; }
   catch (e) { if (e.status === 404) return null; if (e.status === 401 || e.status === 403) throw e; const c = deDisco(COPIA + ruta); if (c == null) throw e; sinRed = true; return c; }
 }
 const json = async (ruta, si) => { const t = await trae(ruta); try { return t ? JSON.parse(t) : si; } catch { return si; } };
+/** El diario es otro repositorio privado, donde escribe Muse. Si falta o la clave no llega a él, la app sigue igual. */
+async function delDiario(f) {
+  if (!diario) return null; const k = COPIA + "diario/" + f;
+  try { const t = await diario.leerGrande(`dias/${f}.json`); aDisco(k, t); return JSON.parse(t); }
+  catch (e) { if (e.status) return null; try { return JSON.parse(deDisco(k)); } catch { return null; } }
+}
 async function carga() {
   sinRed = false; T = ahora();
   const l = L.lunes(T.fecha), meses = [...new Set([L.suma(T.fecha, -7), l, T.fecha, L.suma(l, 6)].map(f => f.slice(0, 7)))];
@@ -38,6 +44,20 @@ async function carga() {
     json(`datos/cierres/${T.fecha}.json`), json(`datos/cierres/${L.suma(T.fecha, -1)}.json`)]);
   if (!plan) throw new Error("Falta config/plan.json en el repositorio");
   D = { plan, oraciones: oraciones.oraciones.filter(o => o.estado === "lista" && o.texto.length), registro: registro ?? "fecha,habito,valor,nota,hora\n", evangelio: informe?.evangelio, consultada, cuerpo, libros, estado, agenda: agenda.flat(), actividad: actividad.flat(), revision, comidas, ratos: ratos.flat(), cierre, ayer };
+  if (plan.diario) { diario = LOCAL ? deCopia(LOCAL + "/diario") : cliente({ repo: plan.diario, token: claves.token }); await traeCierres(); }
+}
+/** Lo que Muse cerró hoy y ayer. Se copia al tracker, de donde lo leen Instinct y los informes. */
+async function traeCierres() {
+  const f = [T.fecha, L.suma(T.fecha, -1)], l = await Promise.all(f.map(delDiario)), d = D;
+  ["cierre", "ayer"].forEach((k, i) => { const x = L.cierreDe(l[i]); if (!x || x.texto === d[k]?.texto) return; const c = d[k] = { ...x, fecha: f[i] }; guarda(`datos/cierres/${f[i]}.json`, () => JSON.stringify(c, null, 2) + "\n", `Cierre ${f[i]}`); });
+}
+/** Salud solo se pide al abrirla: son años de datos y una semana de diario. */
+async function traeSalud() {
+  const d = D; if (d.pidiendo) return; d.pidiendo = true;
+  try { const [pasos, diaria, sueno, ...dias] = await Promise.all([trae("datos/pasos.csv"), trae("datos/salud_diaria.csv"), trae("datos/sueno.csv"), ...Array.from({ length: 10 }, (_, i) => delDiario(L.suma(T.fecha, -i)))]);
+    d.salud = L.salud({ pasos, diaria, sueno, cuerpo: d.cuerpo, dias }); d.conDiario = dias.some(x => x?.salud?.length); }
+  catch { d.salud = null; } d.pidiendo = false;
+  if (d === D && location.hash.startsWith("#salud")) pinta(true);
 }
 function semanaISO(f) { const j = L.suma(L.lunes(f), 3), a = j.slice(0, 4), u = L.lunes(a + "-01-04"); return `${a}-W${String(Math.round(L.entre(u, L.lunes(f)) / 7) + 1).padStart(2, "0")}`; }
 
@@ -172,6 +192,18 @@ const P = {
       <section>${rot("Hoy he comido")}${D.comidas.filter(c => c.fecha === T.fecha).map(c => `<div class="fila t17"><span>${esc(c.descripcion)}<span class="t13 dos">${MOMENTOS.find(m => m[0] === c.momento)?.[1] ?? ""}</span></span>${c.fuente === "app" ? `<button class="dos" data-borra="${esc(c.hora)}" data-que="${esc(c.descripcion)}">Quitar</button>` : ""}</div>`).join("")}<a class="fila t17" href="#comer/apuntar"><span>Apuntar otra cosa</span><span class="dos">Escribir</span></a></section>
       <section>${rot("Despensa")}<a class="fila t17" href="#comer/casa"><span>Lo que hay en casa</span><span class="dos">${Object.keys(casa()).length || "Vacío"}</span></a><a class="fila t17" href="#comer/compra"><span>Lista de la compra</span><span class="dos">${Object.keys(L.compraDe(D.plan, L.necesita(D.plan, l, T.fecha), casa())).length || "Nada"}</span></a></section><section>${rot("Todas las recetas")}${D.plan.recetas.map(p => `<a class="fila t17" href="#comer/${p.id}"><span>${esc(p.nombre)}${p.id === D.plan.desayuno ? `<span class="t13 dos">Buen desayuno</span>` : ""}</span><span class="dos">${p.tiempo}</span></a>`).join("")}</section>` }; },
 
+  salud(id) {
+    if (D.salud === undefined) { traeSalud(); return { html: `${h1("Salud.")}<p class="t20 dos">Un momento.</p>` }; }
+    if (!D.salud) { D.salud = undefined; return { html: `<div class="junto">${h1("Salud.")}<p class="t20 dos">No he podido leer los datos. Vuelve a entrar en un rato.</p></div>` }; }
+    const de = k => D.salud[k].filter(x => !L.SALUD.find(s => s[0] === k)[3] || x.fecha < T.fecha), en = (k, v, u) => k === "sueno_min" ? `${Math.floor(Math.round(v) / 60)} h ${Math.round(v) % 60} min` : `${num(v, k === "peso_kg" ? 1 : 0)}${u ? " " + u : ""}`;
+    const s = L.SALUD.find(x => x[0] === id);
+    if (s) { const l = de(id), z = l.at(-1), u = z ? l.filter(x => L.entre(x.fecha, z.fecha) < 30) : [], m = z && L.media7(l, z.fecha), antes = z && L.media7(l, L.suma(z.fecha, -7));
+      return { html: `${volver("salud", "Salud")}<div class="junto">${h1(s[1] + ".")}<p class="t20 dos">${!z ? "Aún no hay datos." : m == null ? `${en(id, z.v, s[2])} el ${corta(z.fecha)}.` : `${en(id, m, s[2])} de media${L.entre(z.fecha, T.fecha) > 7 ? `, hasta el ${corta(z.fecha)}` : ""}${antes == null ? "." : `. La semana anterior, ${en(id, antes, s[2])}.`}`}</p></div>${u.length > 1 ? `<section class="junto">${rot("Últimos 30 días con datos")}${curva(u.map(x => x.v))}<p class="t17">Entre ${en(id, Math.min(...u.map(x => x.v)), s[2])} y ${en(id, Math.max(...u.map(x => x.v)), s[2])}.</p></section>` : ""}
+        ${u.length ? `<section class="fechas">${rot("Por día")}${[...u].reverse().slice(0, 14).map(x => `<div class="fila t17"><span class="dos">${corta(x.fecha)}</span><span>${en(id, x.v, s[2])}</span></div>`).join("")}</section>` : ""}` }; }
+    const con = L.SALUD.map(x => [x, de(x[0])]).filter(([, l]) => l.length && L.entre(l.at(-1).fecha, T.fecha) < 90), ult = con.filter(([x]) => x[0] !== "peso_kg").map(([, l]) => l.at(-1).fecha).sort().at(-1), viejo = !ult || L.entre(ult, T.fecha) > 3;
+    return { html: `<div class="junto">${h1("Salud.")}<p class="t17 dos">${viejo ? `${ult ? `Del iPhone, datos hasta el ${corta(ult)}. ` : ""}Muse los traerá cada noche, al cerrar el día.` : "Medias de siete días. Un día suelto no dice nada."}</p></div><section>${con.map(([x, l]) => { const m = L.media7(l, T.fecha), z = l.at(-1);
+      return `<a class="fila t17" href="#salud/${x[0]}"><span>${x[1]}<span class="t13 dos">${m == null ? `Último, ${corta(z.fecha)}${z.fecha.slice(0, 4) === T.fecha.slice(0, 4) ? "" : " de " + z.fecha.slice(0, 4)}` : "Media de 7 días"}</span></span><span class="dos">${en(x[0], m ?? z.v, x[2])}</span></a>`; }).join("")}</section>` }; },
+
   libros(id) {
     const b = D.libros.find(x => x.id === id), sabe = new Set(D.libros.map(x => L.idLibro(x.titulo))), idea = D.plan.libros.find(x => L.idLibro(x.titulo) === id);
     if (b) { const p = L.pagina(b, D.ratos), fin = b.estado === "terminado";
@@ -187,7 +219,7 @@ const P = {
     return { html: `${h1("Libros.")}<section>${rot("Leyendo")}${act.map(uno).join("")}${leer()}</section>${otros.length ? `<section>${rot("Tu biblioteca")}${otros.map(uno).join("")}</section>` : ""}<section>${rot(act.length ? "Después, uno cada vez" : "Para empezar")}${l.slice(0, act.length ? 8 : 3).map(x => `<a class="fila t17" href="#libros/${L.idLibro(x.titulo)}"><span>${esc(x.titulo)}<span class="t13 dos">${esc(x.autor)}. ${esc(x.por)}</span></span></a>`).join("")}<a class="fila t17" href="#libros/nuevo"><span>Otro libro</span><span class="dos">Añadir</span></a></section>` }; },
 
   cierre() { const c = D.cierre;
-    return { html: `${volver("hoy", "Hoy")}<div class="junto">${h1(c ? "Día cerrado." : "Repasa el día con Muse.")}<p class="t20 dos">${c ? "Buenas noches." : "Cinco minutos. Llámale y dile: «cerramos el día»."}</p></div>${c ? `<p class="t20" style="white-space:pre-line">${esc(c.texto)}</p>` : `<a class="accion t17" href="https://muse.ai" target="_blank" rel="noopener">Abrir Muse</a><section class="junto">${rot("Te preguntará")}<ul class="t17 junto"><li>Qué ha ido bien</li><li>Qué ha costado</li><li>Qué has comido y cuánto has leído</li><li>Qué quieres cuidar mañana</li></ul></section><form class="junto" id="fcierre">${rot("Su resumen")}<textarea class="t20" name="texto" rows="5" placeholder="Pégalo aquí al acabar" aria-label="Resumen de Muse"></textarea></form><button class="enlace t17" data-f="cierra">Guardar resumen</button>`}` }; },
+    return { html: `${volver("hoy", "Hoy")}<div class="junto">${h1(c ? "Día cerrado." : "Repasa el día con Muse.")}<p class="t20 dos">${c ? "Buenas noches." : "Cinco minutos. Dile: «cerramos el día». Al acabar, aprueba el guardado y aparecerá aquí."}</p></div>${c ? `<p class="t20" style="white-space:pre-line">${esc(c.texto)}</p>` : `<a class="accion t17" href="https://muse.ai" target="_blank" rel="noopener">Abrir Muse</a><section class="junto">${rot("Te preguntará")}<ul class="t17 junto"><li>Qué ha ido bien</li><li>Qué ha costado</li><li>Qué has comido y cuánto has leído</li><li>Qué quieres cuidar mañana</li></ul></section><form class="junto" id="fcierre">${rot("Si no aparece, pega su resumen")}<textarea class="t20" name="texto" rows="5" placeholder="Pégalo aquí al acabar" aria-label="Resumen de Muse"></textarea></form><button class="enlace t17" data-f="cierra">Guardar resumen</button>`}` }; },
 
   ajustes(m) { const a = deDisco(CLAVE);
     return { sola: true, html: `<form class="pila" id="conecta"><div class="junto">${h1("Conectar.")}<p class="t17 dos">${esc(m || "Una sola vez. La clave se queda en este móvil.")}</p></div><label class="t17"><span class="dos">Repositorio</span><input type="text" name="repo" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="usuario/repositorio" value="${esc(a?.repo ?? "")}" required></label><label class="t17"><span class="dos">Clave de GitHub</span><input type="password" name="token" autocomplete="off" required></label><button class="accion t17">Conectar</button></form>`, sinBarra: true }; }
@@ -216,7 +248,7 @@ function termina(s) { const x = D.plan.sesiones[s], b = borrador(s), ej = ejerci
   apunta({ fecha: T.fecha, hora: ev?.inicio ?? "", tipo: x.tipo, duracion_min: x.min, intensidad: x.intensidad ?? "media", nota: x.nombre, ...(ej.length ? { ejercicios: ej } : {}), ...(ev?.id ? { agenda_id: ev.id } : {}) }); aDisco("hoy.borrador", null); ve("hoy"); }
 
 /* ---------- Moverse ---------- */
-const BARRA = [["hoy", "Hoy"], ["semana", "Semana"], ["entrenar", "Entrenar"], ["comer", "Comer"], ["libros", "Libros"]];
+const BARRA = [["hoy", "Hoy"], ["semana", "Semana"], ["entrenar", "Entrenar"], ["comer", "Comer"], ["libros", "Libros"], ["salud", "Salud"]];
 const ve = h => { if (location.hash === "#" + h) pinta(); else location.hash = h; };
 let mensajeAjustes = "";
 function pinta(sigue) {
@@ -256,7 +288,7 @@ function serieDe(f) { const kg = f.querySelector("[data-v=kg]"), r = numero(f.qu
   if (!(Number.isInteger(r) && r > 0 && r < 200) || !(k >= 0 && k < 500)) { avisa(kg && Number.isNaN(k) ? "Escribe los kilos de la serie." : "Escribe la serie con números."); return null; } return { ...(kg ? { kg: k } : {}), reps: r }; }
 $("sitio").addEventListener("change", ev => { const f = ev.target.closest(".serie"); if (!f) return; const s = location.hash.split("/")[1], { e, i } = f.dataset; if (borrador(s)[e]?.[i]) { const v = serieDe(f); if (v) marcaSerie(s, e, +i, v); } });
 $("sitio").addEventListener("submit", async ev => { ev.preventDefault(); if (ev.target.id !== "conecta") return $("pie")?.click(); const f = new FormData(ev.target), a = { repo: f.get("repo").trim(), token: f.get("token").trim() }; if (await conecta(a)) aDisco(CLAVE, a); });
-async function conecta(a) { gh = LOCAL ? deCopia(LOCAL) : cliente(a); try { await carga(); if (location.hash === "#ajustes") history.replaceState(null, "", location.pathname + location.search); pinta(); return true; } catch (e) { mensajeAjustes = e.message; pinta(); return false; } }
+async function conecta(a) { claves = a; gh = LOCAL ? deCopia(LOCAL) : cliente(a); try { await carga(); if (location.hash === "#ajustes") history.replaceState(null, "", location.pathname + location.search); pinta(); return true; } catch (e) { mensajeAjustes = e.message; pinta(); return false; } }
 addEventListener("hashchange", () => pinta());
 addEventListener("pagehide", vuelca);
 let vista = Date.now();
